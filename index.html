@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>CORS Token Endpoint PoCs — Bug Bounty Research</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", monospace; max-width: 720px; margin: 2em auto; padding: 0 1em; line-height: 1.6; }
+    h1 { font-size: 1.4em; }
+    a { display: block; padding: 12px 16px; margin: 8px 0; background: #f4f4f4; border-radius: 4px; text-decoration: none; color: #0066cc; border: 1px solid #ddd; }
+    a:hover { background: #e8e8e8; }
+    .note { background: #fffbe6; border-left: 4px solid #faad14; padding: 8px 12px; margin: 16px 0; }
+  </style>
+</head>
+<body>
+<h1>CORS Token Endpoint PoCs</h1>
+
+<p>Security research demonstrations for OAuth 2.0 token endpoint
+CORS-with-credentials misconfigurations. Each linked page sends a
+deliberately invalid OAuth code (no real users affected) and demonstrates
+that the response is readable cross-origin.</p>
+
+<a href="./spotify.html">Spotify — accounts.spotify.com/api/token (HackerOne)</a>
+<a href="./monzo.html">Monzo — api.monzo.com/login/token (Intigriti)</a>
+<a href="./cloudflare.html">Cloudflare — dash.cloudflare.com + dash.staging.fed.cloudflare.com (HackerOne)</a>
+
+<div class="note">
+<strong>Researcher contact:</strong> hankiemcspanky (HackerOne) / HenrikHietamies (Intigriti)<br>
+<strong>Date:</strong> 2026-04-25<br>
+All PoC requests use deliberately invalid <code>code</code> and non-existent
+<code>client_id</code> parameters; no real user accounts are affected.
+The demonstrations concern only that the cross-origin <em>response is
+readable by JavaScript</em> — the response body is the standard
+<code>invalid_grant</code> / <code>invalid_client</code> error.
+</div>
+
+</body>
+</html>

